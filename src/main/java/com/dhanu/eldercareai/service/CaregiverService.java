@@ -12,7 +12,8 @@ import java.util.List;
 public class CaregiverService {
     private final CaregiverRepository caregiverRepository;
 
-    public Caregiver createCaregiver(Caregiver caregiver){
+    public Caregiver createCaregiver(Caregiver caregiver)
+    {
         return caregiverRepository.save(caregiver);
     }
     public Caregiver getCaregiverById(Long id){
