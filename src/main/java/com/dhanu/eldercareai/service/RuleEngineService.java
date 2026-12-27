@@ -3,6 +3,8 @@ package com.dhanu.eldercareai.service;
 import com.dhanu.eldercareai.Entity.DailyLog;
 import com.dhanu.eldercareai.Entity.Elder;
 import com.dhanu.eldercareai.Entity.MedicationLog;
+import com.dhanu.eldercareai.Entity.Severity;
+import com.dhanu.eldercareai.dto.RuleEvaluationResult;
 import com.dhanu.eldercareai.repository.DailyLogRepository;
 import com.dhanu.eldercareai.repository.MedicationLogRepository;
 import lombok.RequiredArgsConstructor;
@@ -10,6 +12,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.Duration;
 import java.time.LocalTime;
+import java.util.ArrayList;
 import java.util.List;
 
 @Service
@@ -76,5 +79,42 @@ public class RuleEngineService {
             return true;
         }
         return false;
+    }
+    public RuleEvaluationResult evaluate(Long elderId, Elder elder){
+        List<DailyLog> recentLogs = dailyLogRepository.findByElderIdOrderByLogDateDesc(elderId);
+        if(recentLogs.isEmpty()){
+            return new RuleEvaluationResult(List.of(), Severity.NUDGE,false);
+        }
+        DailyLog today = recentLogs.get(0);
+        List<String> triggered = new ArrayList<>();
+        if(medicationMissedToday(today)){
+            triggered.add("MEDICATION_MISSED_TODAY");
+        }
+        if(medicationMissedTwoDaysInARow(recentLogs)){
+            triggered.add("MEDICATION_MISSED_2_DAYS");
+        }
+        if(noActivityToday(today)){
+            triggered.add("NO_ACTIVITY_TODAY");
+        }
+        if(noActivityTwoDaysInARow(recentLogs)){
+            triggered.add("NO_ACTIVITY_2_DAYS");
+        }
+        if(wakeTimeMuchLaterThanBaseline(today,elder)){
+            triggered.add("LATE_WAKE_TIME");
+        }
+        if(noCallsThreeDaysInARow(recentLogs)){
+            triggered.add("NO_CALLS_3_DAYS");
+        }
+        Severity maxSeverity = Severity.NUDGE;
+        for(String str : triggered){
+            if(str.contains("2_DAYS") || str.contains("3_DAYS")){
+                maxSeverity = Severity.FAMILY_ALERT;
+            }
+        }
+        if(triggered.size()>=3){
+            maxSeverity = Severity.EMERGENCY;
+        }
+        boolean requiresAi = triggered.size()>=2 || maxSeverity != Severity.NUDGE;
+        return new RuleEvaluationResult(triggered,maxSeverity,requiresAi);
     }
 }
