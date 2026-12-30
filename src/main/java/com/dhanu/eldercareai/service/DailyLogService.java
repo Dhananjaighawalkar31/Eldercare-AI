@@ -1,6 +1,7 @@
 package com.dhanu.eldercareai.service;
 
 import com.dhanu.eldercareai.Entity.*;
+import com.dhanu.eldercareai.dto.AiAssessment;
 import com.dhanu.eldercareai.dto.CreateDailyLogRequest;
 import com.dhanu.eldercareai.dto.RuleEvaluationResult;
 import com.dhanu.eldercareai.exception.NotFoundException;
@@ -25,6 +26,7 @@ public class DailyLogService {
     private final MedicationScheduleRepository medicationScheduleRepository;
     private final RuleEngineService ruleEngineService;
     private final AlertHistoryRepository alertHistoryRepository;
+    private final AiReasoningService aiReasoningService;
 
     @Transactional
     public DailyLog createLog(Long elderId, CreateDailyLogRequest request){
@@ -49,16 +51,43 @@ public class DailyLogService {
 
         }
 
-        RuleEvaluationResult result = ruleEngineService.evaluate(elderId,elder);
-        if(!result.triggeredRules().isEmpty()){
-            AlertHistory alertHistory = new AlertHistory();
-            alertHistory.setElder(elder);
-            alertHistory.setTriggeredAt(LocalDateTime.now());
-            alertHistory.setSeverity(result.maxSeverity());
-            alertHistory.setSource(AlertSource.RULE);
-            alertHistory.setExplanation("Triggered rules: " +String.join(", ",result.triggeredRules()));
-            alertHistory.setResolved(false);
-            alertHistoryRepository.save(alertHistory);
+        RuleEvaluationResult result = ruleEngineService.evaluate(elderId, elder);
+
+        if (!result.triggeredRules().isEmpty()) {
+
+            AlertHistory alert = new AlertHistory();
+            alert.setElder(elder);
+            alert.setTriggeredAt(LocalDateTime.now());
+            alert.setResolved(false);
+
+            if (result.requiresAiReasoning()) {
+
+                List<DailyLog> recentLogs =
+                        dailyLogRepository.findByElderIdOrderByLogDateDesc(elderId);
+
+                AiAssessment aiResult =
+                        aiReasoningService.assess(elder, recentLogs, result);
+
+                // AI must never downgrade the rule engine's severity.
+                Severity finalSeverity =
+                        aiResult.recommendedSeverity().ordinal() > result.maxSeverity().ordinal()
+                                ? aiResult.recommendedSeverity()
+                                : result.maxSeverity();
+
+                alert.setSeverity(finalSeverity);
+                alert.setSource(AlertSource.RULE_AND_AI);
+                alert.setExplanation(aiResult.explanation());
+
+            } else {
+
+                alert.setSeverity(result.maxSeverity());
+                alert.setSource(AlertSource.RULE);
+                alert.setExplanation(
+                        "Triggered rules: " + String.join(", ", result.triggeredRules())
+                );
+            }
+
+            alertHistoryRepository.save(alert);
         }
 
         return saved;

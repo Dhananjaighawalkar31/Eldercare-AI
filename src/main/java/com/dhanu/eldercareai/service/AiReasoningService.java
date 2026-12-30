@@ -60,13 +60,24 @@ public class AiReasoningService {
     ) {
         String context = buildContextSummary(elder, recentLogs, ruleResult);
         String instructions = """
-        You are reasoning over ALREADY VERIFIED rule violations for an elderly person's daily routine.
-        Do not invent facts that are not present in the data below.
-        If you are uncertain, say so clearly in your explanation and lower your confidence score.
-        Respond with a recommended severity (NUDGE, FAMILY_ALERT, or EMERGENCY),
-        a short plain-language explanation suitable for a family member,
-        a confidence score between 0 and 1,
-        and a list of the contributing factors.
+        You are an AI assistant analysing behavioural patterns
+        in an elderly person's daily routine.
+
+        Analyse the provided data and recommend an appropriate severity.
+
+        Do not invent facts that are not present in the data.
+        If uncertain, explain the uncertainty and lower your confidence.
+
+        Return ONLY a valid JSON object.
+        Do not use Markdown.
+        Do not include ```json or ``` around the response.
+        Do not include any text before or after the JSON object.
+
+        The JSON must contain exactly these fields:
+        - recommendedSeverity: NUDGE, FAMILY_ALERT, or EMERGENCY
+        - explanation: a short plain-language explanation
+        - confidence: a number between 0 and 1
+        - contributingFactors: an array of strings
         """;
         try{
             return chatClient.prompt()
@@ -75,6 +86,7 @@ public class AiReasoningService {
                     .call()
                     .entity(AiAssessment.class);
         }catch (Exception e) {
+            e.printStackTrace();
             return new AiAssessment(
                     ruleResult.maxSeverity(),
                     "AI reasoning was unavailable, using rule-based assessment only.",
