@@ -15,11 +15,13 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Comparator;
 import java.util.List;
 
 @Service
 @RequiredArgsConstructor
 public class DailyLogService {
+
     private final DailyLogRepository dailyLogRepository;
     private final ElderService elderService;
     private final MedicationLogRepository medicationLogRepository;
@@ -27,10 +29,13 @@ public class DailyLogService {
     private final RuleEngineService ruleEngineService;
     private final AlertHistoryRepository alertHistoryRepository;
     private final AiReasoningService aiReasoningService;
+    private final NotificationService notificationService;
 
     @Transactional
-    public DailyLog createLog(Long elderId, CreateDailyLogRequest request){
+    public DailyLog createLog(Long elderId, CreateDailyLogRequest request) {
+
         Elder elder = elderService.getElder(elderId);
+
         DailyLog dailyLog = new DailyLog();
         dailyLog.setElder(elder);
         dailyLog.setLogDate(request.logDate());
@@ -40,15 +45,20 @@ public class DailyLogService {
         dailyLog.setOutgoingCallsCount(request.outgoingCallsCount());
 
         DailyLog saved = dailyLogRepository.save(dailyLog);
-        for(var entry : request.medicationTaken()){
-            MedicationSchedule schedule = medicationScheduleRepository.findById(entry.medicationScheduleId())
-                    .orElseThrow(() -> new NotFoundException(("Medication schedule not found")));
+
+        for (var entry : request.medicationTaken()) {
+
+            MedicationSchedule schedule =
+                    medicationScheduleRepository.findById(entry.medicationScheduleId())
+                            .orElseThrow(() ->
+                                    new NotFoundException("Medication schedule not found"));
+
             MedicationLog medicationLog = new MedicationLog();
             medicationLog.setDailyLog(saved);
             medicationLog.setMedicationSchedule(schedule);
             medicationLog.setWasTaken(entry.wasTaken());
-            medicationLogRepository.save(medicationLog);
 
+            medicationLogRepository.save(medicationLog);
         }
 
         RuleEvaluationResult result = ruleEngineService.evaluate(elderId, elder);
@@ -87,18 +97,31 @@ public class DailyLogService {
                 );
             }
 
-            alertHistoryRepository.save(alert);
+            // Save the alert first.
+            AlertHistory savedAlert = alertHistoryRepository.save(alert);
+
+            // Notify caregivers only for serious alerts.
+            if (savedAlert.getSeverity() == Severity.FAMILY_ALERT
+                    || savedAlert.getSeverity() == Severity.EMERGENCY) {
+
+                elder.getCaregivers()
+                        .stream()
+                        .sorted(Comparator.comparing(Caregiver::getEscalationPriority))
+                        .forEach(caregiver ->
+                                notificationService.notifyCaregiver(caregiver, savedAlert));
+            }
         }
 
         return saved;
     }
 
-    public List<DailyLog> getDailyLog(Long elderId,int days){
+    public List<DailyLog> getDailyLog(Long elderId, int days) {
+
         LocalDate cutOff = LocalDate.now().minusDays(days);
+
         return dailyLogRepository.findByElderIdOrderByLogDateDesc(elderId)
                 .stream()
                 .filter(log -> !log.getLogDate().isBefore(cutOff))
                 .toList();
     }
-
 }
